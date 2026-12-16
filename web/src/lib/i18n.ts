@@ -1535,6 +1535,9 @@ const translations: Record<Locale, Record<string, string>> = {
     'agent.unknown_error': 'Unknown error',
     'agent.send_error': 'Failed to send message. Please try again.',
     'agent.copy_message': 'Copy message',
+    'agent.copy_code': 'Copy code',
+    'agent.code_copied': 'Copied',
+    'agent.code_copy_failed': 'Could not copy code',
     'agent.connected_status': 'Connected',
     'agent.disconnected_status': 'Disconnected',
 
@@ -3639,6 +3642,9 @@ const translations: Record<Locale, Record<string, string>> = {
     'agent.unknown_error': 'Unbekannter Fehler',
     'agent.send_error': 'Nachricht konnte nicht gesendet werden. Bitte versuchen Sie es erneut.',
     'agent.copy_message': 'Nachricht kopieren',
+    'agent.copy_code': 'Code kopieren',
+    'agent.code_copied': 'Kopiert',
+    'agent.code_copy_failed': 'Code konnte nicht kopiert werden',
     'agent.connected_status': 'Verbunden',
     'agent.disconnected_status': 'Getrennt',
 

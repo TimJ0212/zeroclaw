@@ -252,6 +252,10 @@ async function mountChat(prompt: string | null, hydration?: Promise<void>) {
       drafts.set(key, text);
     },
     text: () => container.textContent ?? '',
+    transcript: () => (container as unknown as HTMLElement).querySelector('.chat-markdown'),
+    copyMessageButton: () => (container as unknown as HTMLElement).querySelector<HTMLButtonElement>(
+      `button[aria-label="${t('agent.copy_message')}"]`,
+    ),
     dictateThenPause(context: test.TestContext, words: string) {
       return dictateThenPause(context, container as unknown as HTMLElement, words);
     },
@@ -266,8 +270,8 @@ async function mountChat(prompt: string | null, hydration?: Promise<void>) {
       await settle();
     },
     /** The agent finishes the turn, so the box can be typed in again. */
-    async finishTurn() {
-      await act(async () => { socket.onMessage?.({ type: 'done', full_response: 'fixture answer' } as WsMessage); });
+    async finishTurn(response = 'fixture answer') {
+      await act(async () => { socket.onMessage?.({ type: 'done', full_response: response } as WsMessage); });
       await settle();
     },
     pressEnter: () => pressEnter(box()),
@@ -284,6 +288,82 @@ async function mountChat(prompt: string | null, hydration?: Promise<void>) {
     async unmount() { await act(async () => { root.unmount(); }); container.remove(); },
   };
 }
+
+test('chat copy buttons copy only their own code block and keep message copy intact', async (context) => {
+  const chat = await mountChat(null);
+  context.mock.timers.enable({ apis: ['setTimeout'] });
+  const writeText = context.mock.method(navigator.clipboard, 'writeText', async (_text: string) => {});
+  const first = '  <tag>&\n\tindented  \n';
+  const second = '  another snippet';
+  const markdown = `Surrounding text with \`inline code\`.\n\n\`\`\`text\n${first}\n\`\`\`\n\n~~~\n${second}\n~~~`;
+  try {
+    await chat.finishTurn(markdown);
+    const transcript = chat.transcript();
+    assert.ok(transcript);
+    const [firstButton, secondButton] = transcript.querySelectorAll<HTMLButtonElement>('button');
+    assert.equal(transcript.querySelectorAll('button').length, 2, 'inline code has no copy button');
+    const messageButton = chat.copyMessageButton();
+    assert.ok(firstButton && secondButton && messageButton);
+    for (const button of [firstButton, secondButton]) {
+      assert.equal(button.parentElement?.querySelector('pre + button'), button);
+      assert.equal(button.textContent, '', 'the button is icon-only');
+      assert.equal(button.getAttribute('aria-label'), t('agent.copy_code'));
+      assert.equal(button.title, t('agent.copy_code'));
+      assert.equal(button.getAttribute('data-feedback'), null);
+    }
+    firstButton.focus();
+    assert.equal(document.activeElement, firstButton);
+
+    const [firstStatus, secondStatus] = transcript.querySelectorAll('[role="status"]');
+    await act(async () => { firstButton.click(); });
+    assert.equal(firstStatus?.textContent, t('agent.code_copied'));
+    assert.equal(firstButton.getAttribute('data-feedback'), 'copied');
+    assert.equal(firstButton.title, t('agent.code_copied'));
+    assert.equal(secondStatus?.textContent, '');
+    assert.equal(secondButton.getAttribute('data-feedback'), null);
+
+    await act(async () => { secondButton.click(); });
+    assert.equal(secondStatus?.textContent, t('agent.code_copied'));
+    await act(async () => { messageButton.click(); });
+    assert.deepEqual(writeText.mock.calls.map(({ arguments: args }) => args), [[first], [second], [markdown]]);
+
+    await act(async () => { context.mock.timers.tick(2000); });
+    assert.equal(firstStatus?.textContent, '');
+    assert.equal(secondStatus?.textContent, '');
+    assert.equal(firstButton.getAttribute('data-feedback'), null);
+    assert.equal(firstButton.title, t('agent.copy_code'));
+  } finally {
+    await chat.unmount();
+  }
+});
+
+test('chat code copy does not report success when both clipboard paths fail', async (context) => {
+  const chat = await mountChat(null);
+  context.mock.method(navigator.clipboard, 'writeText', async () => { throw new Error('Clipboard blocked'); });
+  const execCommand = Object.getOwnPropertyDescriptor(document, 'execCommand');
+  let fallbackAttempted = false;
+  Object.defineProperty(document, 'execCommand', {
+    configurable: true,
+    value: () => { fallbackAttempted = true; return false; },
+  });
+  try {
+    await chat.finishTurn('```\nexample\n```');
+    const transcript = chat.transcript();
+    const button = transcript?.querySelector<HTMLButtonElement>('button');
+    assert.ok(button);
+    button.focus();
+    await act(async () => { button.click(); });
+    assert.equal(fallbackAttempted, true);
+    assert.equal(transcript?.querySelector('[role="status"]')?.textContent, t('agent.code_copy_failed'));
+    assert.equal(button.getAttribute('data-feedback'), 'failed');
+    assert.equal(button.title, t('agent.code_copy_failed'));
+    assert.equal(document.activeElement, button);
+  } finally {
+    if (execCommand) Object.defineProperty(document, 'execCommand', execCommand);
+    else Reflect.deleteProperty(document, 'execCommand');
+    await chat.unmount();
+  }
+});
 
 test('dictation after a silence sends the box when no link put text in it', async (context) => {
   // The control case: without a prompt from the URL the same steps send, so

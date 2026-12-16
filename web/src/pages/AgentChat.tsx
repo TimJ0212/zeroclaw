@@ -1,6 +1,6 @@
 import { displayMessageText } from '@/lib/chatMessageText';
 import BrowserVoiceControls from '@/components/BrowserVoiceControls';
-import { memo, useState, useEffect, useRef, useCallback, useMemo, useId } from 'react';
+import { memo, useState, useEffect, useRef, useCallback, useMemo, useId, type ComponentPropsWithoutRef } from 'react';
 import { Link, Navigate, useParams } from 'react-router-dom';
 import { Send, Square, Bot, User, AlertCircle, Copy, Check, X, Trash2, Minimize2, Maximize2, ChevronDown, Wrench, Brain, BarChart2, FolderOpen, ImagePlus, Loader2 } from 'lucide-react';
 import ReactMarkdown, { type Components } from 'react-markdown';
@@ -32,6 +32,76 @@ import { isNearBottom } from './agentChatScroll';
 
 const DRAFT_KEY_PREFIX = 'agent-chat';
 
+/** Legacy clipboard support for dashboard deployments without HTTPS. */
+function fallbackCopy(text: string): boolean {
+  const textarea = document.createElement('textarea');
+  textarea.value = text;
+  textarea.style.position = 'fixed';
+  textarea.style.opacity = '0';
+  document.body.appendChild(textarea);
+  textarea.select();
+  try {
+    return document.execCommand('copy');
+  } catch {
+    return false;
+  } finally {
+    textarea.remove();
+  }
+}
+
+function ChatCodeBlock({ children, ...props }: ComponentPropsWithoutRef<'pre'>) {
+  const preRef = useRef<HTMLPreElement>(null);
+  const [feedback, setFeedback] = useState<'copied' | 'failed' | null>(null);
+  const reset = useRef<ReturnType<typeof setTimeout> | null>(null);
+  useEffect(() => () => {
+    if (reset.current !== null) clearTimeout(reset.current);
+  }, []);
+
+  const copyCode = async () => {
+    if (!preRef.current) return;
+    // mdast-util-to-hast adds one newline for HTML rendering. Keep any
+    // original trailing blank lines rather than trimming the snippet.
+    const code = (preRef.current.textContent ?? '').replace(/\n$/, '');
+    let copied = false;
+    try {
+      if (navigator.clipboard?.writeText) {
+        await navigator.clipboard.writeText(code);
+        copied = true;
+      }
+    } catch { /* Try the legacy path if the Clipboard API rejects. */ }
+    if (!preRef.current) return;
+    if (!copied) {
+      const focused = document.activeElement;
+      copied = fallbackCopy(code);
+      if (focused instanceof HTMLElement) focused.focus({ preventScroll: true });
+    }
+    if (reset.current !== null) clearTimeout(reset.current);
+    setFeedback(copied ? 'copied' : 'failed');
+    reset.current = setTimeout(() => setFeedback(null), 2000);
+  };
+
+  const copyLabel = t('agent.copy_code');
+  const feedbackLabel = feedback && t(feedback === 'copied' ? 'agent.code_copied' : 'agent.code_copy_failed');
+  const Icon = feedback === 'copied' ? Check : feedback === 'failed' ? AlertCircle : Copy;
+
+  return (
+    <div className="chat-code-block">
+      <pre {...props} ref={preRef}>{children}</pre>
+      <button
+        type="button"
+        className="chat-code-copy"
+        aria-label={copyLabel}
+        title={feedbackLabel ?? copyLabel}
+        data-feedback={feedback ?? undefined}
+        onClick={copyCode}
+      >
+        <Icon size={16} aria-hidden="true" />
+      </button>
+      <span role="status" className="sr-only">{feedbackLabel}</span>
+    </div>
+  );
+}
+
 // Open chat links in a new tab so navigation never replaces the live chat
 // page. In-page anchors (e.g. GFM footnote refs) keep default navigation.
 const markdownComponents: Components = {
@@ -41,6 +111,7 @@ const markdownComponents: Components = {
     ) : (
       <a {...props} href={href} target="_blank" rel="noopener noreferrer" />
     ),
+  pre: ({ node: _node, ...props }) => <ChatCodeBlock {...props} />,
 };
 
 /** Grow the message box to fit its text, up to the height at which it scrolls. */
@@ -811,27 +882,6 @@ export function AgentChatInner({
       return next;
     });
   }, []);
-
-  /**
-   * Fallback copy using a temporary textarea for HTTP contexts
-   * where navigator.clipboard is unavailable.
-   */
-  function fallbackCopy(text: string): boolean {
-    const textarea = document.createElement('textarea');
-    textarea.value = text;
-    textarea.style.position = 'fixed';
-    textarea.style.opacity = '0';
-    document.body.appendChild(textarea);
-    textarea.select();
-    try {
-      document.execCommand('copy');
-      return true;
-    } catch {
-      return false;
-    } finally {
-      document.body.removeChild(textarea);
-    }
-  }
 
   const handleModelSwitch = async (model: string) => {
     setShowModelDropdown(false);
